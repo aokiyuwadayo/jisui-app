@@ -43,3 +43,13 @@ describe("compareByExpiry", () => {
     expect(items.sort(compareByExpiry).map((i) => i.name)).toEqual(["もやし", "ぎゅうにゅう", "たまご", "塩"]);
   });
 });
+
+describe("validateIngredient の上限", () => {
+  it("単位・メモ・量の上限を確認する", () => {
+    const base = { name: "卵", quantity: 1, unit: "個" };
+    expect(validateIngredient(base)).toEqual([]);
+    expect(validateIngredient({ ...base, unit: "あ".repeat(11) })).toHaveLength(1);
+    expect(validateIngredient({ ...base, note: "あ".repeat(201) })).toHaveLength(1);
+    expect(validateIngredient({ ...base, quantity: 1e9 })).toHaveLength(1);
+  });
+});

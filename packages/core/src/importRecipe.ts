@@ -1,4 +1,4 @@
-import { inferEquipment, splitIngredientLine } from "./recipe";
+import { inferEquipment, RECIPE_LIMITS as L, splitIngredientLine, TITLE_MAX_LENGTH } from "./recipe";
 
 /** URL から読み込んだレシピの下書き。保存前に画面で確認・修正する */
 export type RecipeDraft = {
@@ -97,10 +97,11 @@ function parseServings(value: Json): number | undefined {
   return undefined;
 }
 
+/** 画像は https のものだけ使う（http や javascript: などは捨てる） */
 function parseImage(value: Json): string | undefined {
   for (const v of asArray(value)) {
-    if (typeof v === "string" && /^https?:\/\//.test(v)) return v;
-    if (isObject(v) && typeof v.url === "string") return v.url;
+    const url = typeof v === "string" ? v : isObject(v) && typeof v.url === "string" ? v.url : undefined;
+    if (url && /^https:\/\//.test(url) && url.length <= L.url) return url;
   }
   return undefined;
 }
@@ -111,7 +112,7 @@ function parseTags(recipe: Record<string, Json>): string[] {
     ...asArray(recipe.recipeCuisine),
     ...asArray(recipe.keywords).flatMap((k) => (typeof k === "string" ? k.split(/[,、]/) : [])),
   ];
-  const tags = raw.map(clean).filter((t) => t && t.length <= 20);
+  const tags = raw.map(clean).filter((t) => t && t.length <= L.tag);
   return [...new Set(tags)].slice(0, 8);
 }
 
@@ -139,17 +140,21 @@ export function parseRecipeFromHtml(html: string, sourceUrl: string): RecipeDraf
         return sum > 0 ? sum : undefined;
       })();
 
+    // 保存時の上限に収まるよう、長すぎるものは切り詰める
+    const servings = parseServings(recipe.recipeYield);
     return {
-      title: clean(recipe.name) || "無題のレシピ",
+      title: (clean(recipe.name) || "無題のレシピ").slice(0, TITLE_MAX_LENGTH),
       sourceUrl,
       imageUrl: parseImage(recipe.image),
-      servings: parseServings(recipe.recipeYield),
-      cookMinutes,
+      servings: servings && servings <= L.servings ? servings : undefined,
+      cookMinutes: cookMinutes && cookMinutes <= L.cookMinutes ? cookMinutes : undefined,
       ingredients: asArray(recipe.recipeIngredient)
         .map(clean)
         .filter(Boolean)
-        .map(splitIngredientLine),
-      steps,
+        .slice(0, L.ingredients)
+        .map(splitIngredientLine)
+        .map((i) => ({ name: i.name.slice(0, L.ingredientName), amount: i.amount?.slice(0, L.amount) })),
+      steps: steps.slice(0, L.steps).map((step) => step.slice(0, L.step)),
       equipment: inferEquipment(steps),
       tags: parseTags(recipe),
     };

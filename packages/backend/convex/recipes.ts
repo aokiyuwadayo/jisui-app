@@ -2,7 +2,15 @@ import { parseRecipeFromHtml, validateRecipe } from "@jisui/core";
 import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { Infer } from "convex/values";
-import { action, type MutationCtx, mutation, query, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import {
+  type ActionCtx,
+  action,
+  type MutationCtx,
+  mutation,
+  query,
+  type QueryCtx,
+} from "./_generated/server";
 import { logEvent, requireUserId } from "./lib";
 
 export const recipeFields = {
@@ -139,39 +147,19 @@ export async function createRecipe(
 /** レシピページの URL から下書きを作る（保存はしない） */
 export const importFromUrl = action({
   args: { url: v.string() },
-  handler: async (ctx, { url }) => {
-    await requireUserId(ctx);
-    return fetchRecipeDraft(url);
-  },
+  handler: async (ctx, { url }) => fetchRecipeDraft(ctx, await requireUserId(ctx), url),
 });
 
-const MAX_HTML_BYTES = 3_000_000;
-
-export async function fetchRecipeDraft(url: string) {
-  let parsed: URL;
-  try {
-    parsed = new URL(url.trim());
-  } catch {
-    throw new ConvexError("URLの形式が正しくありません");
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new ConvexError("http(s) のURLを入力してください");
-  }
-
-  let html: string;
-  try {
-    const res = await fetch(parsed, {
-      headers: { "User-Agent": "Mozilla/5.0 (jisui recipe importer)", Accept: "text/html" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw new ConvexError(`ページを開けませんでした（${res.status}）`);
-    html = (await res.text()).slice(0, MAX_HTML_BYTES);
-  } catch (e) {
-    if (e instanceof ConvexError) throw e;
-    throw new ConvexError("ページを開けませんでした");
-  }
-
-  const draft = parseRecipeFromHtml(html, parsed.toString());
+/**
+ * 安全な取得（fetchPage.ts）でページを読み、レシピの下書きにする。
+ * 1人あたりの回数に上限をつける
+ */
+export async function fetchRecipeDraft(ctx: ActionCtx, userId: Id<"users">, url: string) {
+  if (url.length > 2048) throw new ConvexError("URLが長すぎます");
+  const allowed = await ctx.runMutation(internal.rateLimit.hit, { name: "importUrl", subject: userId });
+  if (!allowed) throw new ConvexError("読み込みの回数が多すぎます。しばらくしてからやり直してください");
+  const page = await ctx.runAction(internal.fetchPage.fetchRecipePage, { url });
+  const draft = parseRecipeFromHtml(page.html, page.url);
   if (!draft) {
     throw new ConvexError("このページからレシピ情報を読み取れませんでした。手入力してください");
   }

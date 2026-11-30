@@ -15,7 +15,8 @@ import {
 import { ConvexError, v } from "convex/values";
 import { z } from "zod";
 import { internal } from "./_generated/api";
-import { action } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { type ActionCtx, action } from "./_generated/server";
 import { requireUserId } from "./lib";
 
 const MODEL = "claude-opus-5-5";
@@ -25,6 +26,12 @@ function client() {
     throw new ConvexError("AI の設定（ANTHROPIC_API_KEY）がまだです");
   }
   return new Anthropic();
+}
+
+/** 使いすぎ（鍵やセッションが盗まれた場合の高額請求）を防ぐため、1人1日の回数に上限をつける */
+async function consumeAi(ctx: ActionCtx, userId: Id<"users">) {
+  const allowed = await ctx.runMutation(internal.rateLimit.hit, { name: "ai", subject: userId });
+  if (!allowed) throw new ConvexError("今日の AI の利用回数の上限に達しました");
 }
 
 const Idea = z.object({
@@ -63,6 +70,10 @@ export const suggest = action({
   },
   handler: async (ctx, { mustUse = [], request }): Promise<AiIdea[]> => {
     const userId = await requireUserId(ctx);
+    if (mustUse.length > 10 || mustUse.some((m) => m.length > 40)) {
+      throw new ConvexError("使いたい食材は10個までにしてください");
+    }
+    await consumeAi(ctx, userId);
     const { stock, equipment } = await ctx.runQuery(internal.suggestions.contextFor, { userId });
     if (stock.length === 0) throw new ConvexError("在庫が空です。先に食材を登録してください");
 
@@ -142,8 +153,9 @@ export const readReceipt = action({
     mediaType: v.union(...MEDIA_TYPES.map((m) => v.literal(m))),
   },
   handler: async (ctx, { imageBase64, mediaType }): Promise<ReceiptDraft[]> => {
-    await requireUserId(ctx);
+    const userId = await requireUserId(ctx);
     if (imageBase64.length > MAX_IMAGE_BASE64) throw new ConvexError("画像が大きすぎます");
+    await consumeAi(ctx, userId);
 
     const response = await client().beta.messages.parse({
       model: MODEL,

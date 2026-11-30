@@ -58,10 +58,11 @@ cd packages/backend
 npx convex env set AUTH_GOOGLE_CLIENT_ID <クライアントID>
 npx convex env set AUTH_GOOGLE_CLIENT_SECRET <クライアントシークレット>
 npx convex env set ALLOWED_EMAILS <ログインを許可するメール（カンマ区切り）>
-npx convex env set ALLOWED_REDIRECT_ORIGINS http://localhost:3000,<本番URL>
+npx convex env set ALLOWED_REDIRECT_ORIGINS <本番URL>   # 開発用の環境では http://localhost:3000
+npx convex env set APP_URL <本番URL>                    # OAuth の同意画面の場所（未設定なら OAuth は止まる）
 ```
 
-`ALLOWED_EMAILS` にないアカウントはログインできない。
+`ALLOWED_EMAILS` にないアカウントはログインできない。外すと、ログイン済みのセッション・トークン・OAuth の接続もその場で使えなくなる。
 
 ## AI 提案
 
@@ -90,6 +91,16 @@ npx convex env set BIGQUERY_LOCATION asia-northeast1
 npx convex run bigquery:run
 ```
 
+初回の書き出しでデータセットができたら、サービスアカウントの権限はプロジェクト全体から外し、データセット `jisui` だけの「BigQuery データ編集者」と、プロジェクトの「BigQuery ジョブユーザー」に絞る。
+
+## セキュリティ
+
+- 外部連携の入口（MCP・REST・OAuth）には回数制限と本文サイズの上限がある
+- レシピ URL の読み込みは https・標準ポートのみ。内部向けの IP・ホスト名には接続しない（接続時に名前解決した IP も確認）
+- AI（提案・レシート）は1人1日40回まで。Anthropic 側でも月の利用上限を設定しておく
+- Web 版は CSP などのセキュリティヘッダーを返し、他サイトへの埋め込みを禁止
+- main ブランチは保護（CI 必須・force push 禁止）。Action はコミットで固定し、Dependabot で更新
+
 ## 外部連携（Muse・Claude・ChatGPT）
 
 アプリの「設定 → 外部連携」でトークンを発行し、表示される URL と一緒に連携先へ登録する。
@@ -112,6 +123,15 @@ OAuth の同意画面はアプリ側にあるので、Convex に アプリの UR
 
 ```bash
 npx convex env set APP_URL https://<アプリのURL>
+```
+
+トークンは「見るだけ / 見る・変更する」と有効期限（30日・90日・1年・無期限）を選べる。必要な権限だけにする。
+
+OAuth の戻り先は claude.ai・ChatGPT・自分のパソコン（localhost）だけを認める。
+ほかの連携先（Muse など）を足すときは、その戻り先 URL を明示的に追加する（登録を拒否したときは Convex のログに戻り先が出る）。
+
+```bash
+npx convex env set OAUTH_EXTRA_REDIRECT_URIS 'https://example.com/oauth/callback'
 ```
 
 使えるツール: 在庫を見る・追加・量や期限を変える・外す、レシピを見る・URL から保存・保存、今日の料理の提案。

@@ -1,5 +1,5 @@
 import { rankRecipes, sameIngredient, todayInTokyo } from "@jisui/core";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internalQuery, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { requireUserId } from "./lib";
@@ -29,6 +29,7 @@ export const fromBook = query({
   },
   handler: async (ctx, { mustUse = [], equipment }) => {
     const userId = await requireUserId(ctx);
+    if (mustUse.length > 10 || (equipment?.length ?? 0) > 20) throw new ConvexError("条件が多すぎます");
     const context = await loadContext(ctx, userId);
     const owned = equipment ?? context.equipment ?? undefined;
     return rankRecipes(context.recipes, context.stock, todayInTokyo(), owned)

@@ -6,3 +6,6 @@ allowBuilds:
   sharp: false
   unrs-resolver: false
   esbuild: true
+
+# 公開から3日（分単位）経っていない版は入れない。乗っ取られた版がすぐ入るのを防ぐ
+minimumReleaseAge: 4320

@@ -2,7 +2,8 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { vGoogleProfile } from "@convex-dev/auth/methods/google/server";
 import { isAllowedEmail } from "@jisui/core";
 import { ConvexError, v } from "convex/values";
-import { internalMutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, query } from "./_generated/server";
+import { isActiveUser } from "./lib";
 
 const vGoogleMethod = v.object({
   name: v.literal("google"),
@@ -46,4 +47,10 @@ export const me = query({
     if (userId === null) return null;
     return ctx.db.get(userId);
   },
+});
+
+/** アクションから許可リストを確かめる */
+export const isActive = internalQuery({
+  args: { userId: v.id("users") },
+  handler: (ctx, { userId }) => isActiveUser(ctx, userId),
 });

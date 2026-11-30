@@ -69,16 +69,6 @@ describe("OAuth（MCP の認可）", () => {
       });
     expect((await call(issued.body.access_token)).status).toBe(200);
 
-    // 同じコードは二度使えない
-    const again = await token(t, {
-      grant_type: "authorization_code",
-      code,
-      code_verifier: VERIFIER,
-      redirect_uri: REDIRECT,
-      client_id: clientId,
-    });
-    expect(again.body.error).toBe("invalid_grant");
-
     const refreshed = await token(t, {
       grant_type: "refresh_token",
       refresh_token: issued.body.refresh_token,
@@ -94,12 +84,52 @@ describe("OAuth（MCP の認可）", () => {
       client_id: clientId,
     });
     expect(stale.status).toBe(400);
+    // 古いリフレッシュトークンが使われたら盗難とみなし、接続ごと消す
+    expect((await call(refreshed.body.access_token)).status).toBe(401);
+    expect(await me.query(api.oauth.connections)).toEqual([]);
+  });
 
+  it("同じ認可コードが二度使われたら、そのコードで作った接続を消す", async () => {
+    const t = await setup();
+    const { clientId, code } = await authorized(t);
+    const params = {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: VERIFIER,
+      redirect_uri: REDIRECT,
+      client_id: clientId,
+    };
+    const issued = await token(t, params);
+    expect(issued.status).toBe(200);
+    expect((await token(t, params)).body.error).toBe("invalid_grant");
+    const res = await t.fetch("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${issued.body.access_token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("接続を解除するとアクセストークンも使えない", async () => {
+    const t = await setup();
+    const { me, clientId, code } = await authorized(t);
+    const issued = await token(t, {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: VERIFIER,
+      redirect_uri: REDIRECT,
+      client_id: clientId,
+    });
     const [connection] = await me.query(api.oauth.connections);
     expect(connection?.name).toBe("Claude");
     if (!connection) throw new Error("no connection");
     await me.mutation(api.oauth.disconnect, { id: connection._id });
-    expect((await call(refreshed.body.access_token)).status).toBe(401);
+    const res = await t.fetch("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${issued.body.access_token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(res.status).toBe(401);
   });
 
   it("PKCE の検証値やリダイレクト先が違えば交換できない", async () => {
@@ -134,7 +164,14 @@ describe("OAuth（MCP の認可）", () => {
   it("リダイレクト先の形式を確認する", async () => {
     expect(isAllowedRedirectUri(REDIRECT)).toBe(true);
     expect(isAllowedRedirectUri("http://127.0.0.1:6274/callback")).toBe(true);
-    expect(isAllowedRedirectUri("cursor://anysphere.cursor-mcp/oauth/callback")).toBe(true);
+    expect(isAllowedRedirectUri("http://localhost:33418/callback")).toBe(true);
+    // 知らない https の戻り先や独自スキームは、追加の設定がなければ認めない
+    expect(isAllowedRedirectUri("https://claude-ai-connect.example/cb")).toBe(false);
+    expect(isAllowedRedirectUri("cursor://anysphere.cursor-mcp/oauth/callback")).toBe(false);
+    process.env.OAUTH_EXTRA_REDIRECT_URIS = "https://muse.example/oauth/callback";
+    expect(isAllowedRedirectUri("https://muse.example/oauth/callback")).toBe(true);
+    delete process.env.OAUTH_EXTRA_REDIRECT_URIS;
+    expect(isAllowedRedirectUri(`http://localhost/${"a".repeat(600)}`)).toBe(false);
     expect(isAllowedRedirectUri("http://example.com/cb")).toBe(false);
     expect(isAllowedRedirectUri("javascript:alert(1)")).toBe(false);
     const t = await setup();

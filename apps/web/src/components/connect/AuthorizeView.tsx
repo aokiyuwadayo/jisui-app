@@ -3,7 +3,7 @@
 import { api } from "@jisui/backend/api";
 import { useAction, useQuery } from "convex/react";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PageTitle } from "@/components/ui/PageTitle";
 
 /** MCP の OAuth 同意画面。連携先（Claude など）から飛んでくる */
@@ -24,6 +24,13 @@ export function AuthorizeView() {
   const approve = useAction(api.oauth.approve);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // 別の画面からの連打や、重ねた画面越しのクリック（クリックジャッキング）で押されないよう、少し待ってから押せるようにする
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!client) return;
+    const timer = setTimeout(() => setArmed(true), 800);
+    return () => clearTimeout(timer);
+  }, [client]);
 
   /** 登録済みのリダイレクト先にだけ戻す */
   function returnWith(values: Record<string, string>) {
@@ -63,8 +70,21 @@ export function AuthorizeView() {
         ) : (
           <>
             <p className="text-sm leading-relaxed">
-              <span className="font-bold">{client.name}</span>
-              （{client.redirectHost}）が、jisui の在庫とレシピの読み書きを求めています。
+              <span className="font-bold">{client.destination}</span>
+              が、jisui の在庫とレシピの読み書きを求めています。
+            </p>
+            <dl className="space-y-1 rounded-xl bg-cream px-3 py-2 text-[11px] text-mute">
+              <div>
+                <dt className="inline">名乗っている名前：</dt>
+                <dd className="inline">{client.name}（相手の自己申告）</dd>
+              </div>
+              <div>
+                <dt className="inline">許可後の戻り先：</dt>
+                <dd className="inline break-all font-mono">{client.redirectUri}</dd>
+              </div>
+            </dl>
+            <p className="text-xs leading-relaxed text-terracotta">
+              自分で接続を始めた覚えがなければ「拒否」してください。
             </p>
             <ul className="list-disc space-y-1 pl-5 text-xs text-roast">
               <li>在庫の確認・追加・量の変更・削除</li>
@@ -79,7 +99,7 @@ export function AuthorizeView() {
             <div className="grid grid-cols-2 gap-2 pt-2">
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !armed}
                 onClick={() => returnWith({ error: "access_denied" })}
                 className="rounded-full border border-line py-3 text-sm text-roast"
               >
@@ -87,7 +107,7 @@ export function AuthorizeView() {
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !armed}
                 onClick={() => void allow()}
                 className="rounded-full bg-espresso py-3 text-sm font-medium text-cream disabled:opacity-60"
               >
