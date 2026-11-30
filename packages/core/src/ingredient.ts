@@ -37,6 +37,9 @@ export const STORAGE_LABELS: Record<Storage, string> = {
 export const UNITS = ["個", "本", "枚", "玉", "袋", "パック", "g", "ml", "合", "適量"] as const;
 
 export const NAME_MAX_LENGTH = 40;
+export const UNIT_MAX_LENGTH = 10;
+export const NOTE_MAX_LENGTH = 200;
+export const QUANTITY_MAX = 100_000;
 
 /** ＋/− ボタン1回で増減する量 */
 export function stepFor(unit: string): number {
@@ -52,6 +55,8 @@ export function adjustQuantity(quantity: number, delta: number): number {
 export type IngredientInput = {
   name: string;
   quantity: number;
+  unit?: string;
+  note?: string;
   expiresOn?: string;
   purchasedOn?: string;
 };
@@ -62,7 +67,11 @@ export function validateIngredient(input: IngredientInput): string[] {
   const name = input.name.trim();
   if (!name) errors.push("名前を入力してください");
   if (name.length > NAME_MAX_LENGTH) errors.push(`名前は${NAME_MAX_LENGTH}文字以内にしてください`);
-  if (!Number.isFinite(input.quantity) || input.quantity < 0) errors.push("量は0以上の数にしてください");
+  if (!Number.isFinite(input.quantity) || input.quantity < 0 || input.quantity > QUANTITY_MAX)
+    errors.push(`量は0以上${QUANTITY_MAX}以下の数にしてください`);
+  if (input.unit !== undefined && (!input.unit.trim() || input.unit.length > UNIT_MAX_LENGTH))
+    errors.push(`単位は${UNIT_MAX_LENGTH}文字以内にしてください`);
+  if (input.note && input.note.length > NOTE_MAX_LENGTH) errors.push(`メモは${NOTE_MAX_LENGTH}文字以内にしてください`);
   if (input.expiresOn && parseDate(input.expiresOn) === null) errors.push("期限の日付が正しくありません");
   if (input.purchasedOn && parseDate(input.purchasedOn) === null) errors.push("購入日の日付が正しくありません");
   return errors;

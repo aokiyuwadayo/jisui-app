@@ -76,6 +76,10 @@ export default defineSchema({
     hint: v.string(),
     createdAt: v.number(),
     lastUsedAt: v.optional(v.number()),
+    /** true なら読み取り系のツールだけ使える */
+    readOnly: v.optional(v.boolean()),
+    /** 有効期限（ミリ秒）。なければ無期限 */
+    expiresAt: v.optional(v.number()),
   })
     .index("by_user", ["userId"])
     .index("by_hash", ["tokenHash"]),
@@ -108,10 +112,23 @@ export default defineSchema({
     refreshExpiresAt: v.number(),
     createdAt: v.number(),
     lastUsedAt: v.optional(v.number()),
+    /** 1つ前のリフレッシュトークン。これが再利用されたら盗難とみなして接続ごと消す */
+    previousRefreshHash: v.optional(v.string()),
+    /** 発行元の認可コード。コードが再利用されたら接続ごと消す */
+    codeHash: v.optional(v.string()),
   })
     .index("by_user", ["userId"])
     .index("by_access", ["accessHash"])
-    .index("by_refresh", ["refreshHash"]),
+    .index("by_refresh", ["refreshHash"])
+    .index("by_previous_refresh", ["previousRefreshHash"])
+    .index("by_code", ["codeHash"]),
+
+  /** 回数制限（固定時間枠）。key ごとに数える */
+  rateLimits: defineTable({
+    key: v.string(),
+    windowStart: v.number(),
+    count: v.number(),
+  }).index("by_key", ["key"]),
 
   /** BigQuery への書き出しの進み具合 */
   exportState: defineTable({

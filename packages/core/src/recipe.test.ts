@@ -149,3 +149,15 @@ describe("parseIngredientLines / formatIngredientLines", () => {
     expect(formatIngredientLines(items)).toBe("鶏もも肉 200g\n三つ葉 適量 （お好みで）\n塩");
   });
 });
+
+describe("validateRecipe の上限", () => {
+  it("大きすぎる入力と https 以外の画像を弾く", () => {
+    const base = { title: "x", ingredients: [{ name: "卵" }] };
+    expect(validateRecipe({ ...base, imageUrl: "http://example.com/a.jpg" })).toHaveLength(1);
+    expect(validateRecipe({ ...base, imageUrl: "https://example.com/a.jpg" })).toEqual([]);
+    expect(validateRecipe({ ...base, steps: Array.from({ length: 51 }, () => "a") })).toHaveLength(1);
+    expect(validateRecipe({ ...base, steps: ["a".repeat(501)] })).toHaveLength(1);
+    expect(validateRecipe({ ...base, tags: ["a".repeat(21)] })).toHaveLength(1);
+    expect(validateRecipe({ ...base, cookMinutes: 10_000 })).toHaveLength(1);
+  });
+});

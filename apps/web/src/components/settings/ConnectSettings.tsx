@@ -4,6 +4,7 @@ import { api } from "@jisui/backend/api";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useState } from "react";
+import { Chips } from "@/components/ui/Chips";
 import { Field, inputClass } from "@/components/ui/Field";
 import { convexSiteUrl } from "@/lib/siteUrl";
 
@@ -17,6 +18,8 @@ export function ConnectSettings() {
   const createToken = useAction(api.tokens.create);
   const revoke = useMutation(api.tokens.revoke);
   const [name, setName] = useState("Muse");
+  const [access, setAccess] = useState<"read" | "write">("read");
+  const [expiry, setExpiry] = useState<"30" | "90" | "365" | "none">("90");
   const [issued, setIssued] = useState<string>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -26,7 +29,13 @@ export function ConnectSettings() {
     setBusy(true);
     setError("");
     try {
-      setIssued(await createToken({ name }));
+      setIssued(
+        await createToken({
+          name,
+          readOnly: access === "read",
+          expiresInDays: expiry === "none" ? null : (Number(expiry) as 30 | 90 | 365),
+        }),
+      );
     } catch (e) {
       setError(e instanceof ConvexError ? String(e.data) : "発行できませんでした");
     } finally {
@@ -70,6 +79,31 @@ export function ConnectSettings() {
           >
             発行
           </button>
+        </div>
+        <div className="mt-3 space-y-2">
+          <Chips
+            label="権限"
+            options={[
+              { value: "read", label: "見るだけ" },
+              { value: "write", label: "見る・変更する" },
+            ]}
+            value={access}
+            onChange={setAccess}
+          />
+          <Chips
+            label="有効期限"
+            options={[
+              { value: "30", label: "30日" },
+              { value: "90", label: "90日" },
+              { value: "365", label: "1年" },
+              { value: "none", label: "無期限" },
+            ]}
+            value={expiry}
+            onChange={setExpiry}
+          />
+          <p className="text-[11px] leading-relaxed text-mute">
+            必要な権限だけにしてください。在庫の追加・更新までさせるなら「見る・変更する」。期限が切れたら発行し直します。
+          </p>
         </div>
         {error && (
           <p role="alert" className="mt-2 text-xs text-alert">
@@ -121,7 +155,8 @@ export function ConnectSettings() {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{t.name}</span>
                   <span className="text-[11px] text-mute">
-                    …{t.hint}・{dateFormat.format(t.createdAt)}発行
+                    …{t.hint}・{t.readOnly ? "見るだけ" : "変更可"}・
+                    {t.expired ? "期限切れ" : t.expiresAt ? `${dateFormat.format(t.expiresAt)}まで` : "無期限"}
                     {t.lastUsedAt ? `・${dateFormat.format(t.lastUsedAt)}に使用` : "・未使用"}
                   </span>
                 </span>

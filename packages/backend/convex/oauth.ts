@@ -1,8 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import { action, internalMutation, mutation, query } from "./_generated/server";
+import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { hashToken, randomToken } from "./crypto";
-import { requireUserId } from "./lib";
+import { isActiveUser, requireUserId } from "./lib";
 
 // MCP の認可（OAuth 2.1 + PKCE + 動的クライアント登録）。
 // claude.ai のカスタムコネクタなど、トークンを直接貼れない連携先向け
@@ -12,20 +12,56 @@ export const ACCESS_TTL_MS = 60 * 60_000;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60_000;
 const TOUCH_INTERVAL_MS = 60_000;
 
-const BLOCKED_SCHEMES = new Set(["javascript:", "data:", "file:", "vbscript:", "blob:"]);
+/** 接続そのものの最長期間。期限が来たら同意からやり直し */
+const GRANT_MAX_AGE_MS = 90 * 24 * 60 * 60_000;
+/** 登録だけされて一度も接続されなかったクライアントを消すまでの時間 */
+const UNUSED_CLIENT_TTL_MS = 24 * 60 * 60_000;
+export const REDIRECT_URI_MAX_LENGTH = 512;
 
-/** 登録を受け付けるリダイレクト先。https、ループバックの http、アプリ独自スキームのみ */
+/**
+ * 戻り先として認める URI。自分専用のアプリなので、使う連携先だけに絞る。
+ * - claude.ai / ChatGPT のコネクタの戻り先
+ * - 自分のパソコン（Claude Code などの CLI）
+ * - 環境変数 OAUTH_EXTRA_REDIRECT_URIS（カンマ区切り）で追加したもの（Muse など）
+ */
+const KNOWN_REDIRECT_URIS = [
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://claude.com/api/mcp/auth_callback",
+  "https://chatgpt.com/connector_platform_oauth_redirect",
+];
+
+const KNOWN_REDIRECT_LABELS: Record<string, string> = {
+  "claude.ai": "Claude（claude.ai）",
+  "claude.com": "Claude（claude.com）",
+  "chatgpt.com": "ChatGPT（chatgpt.com）",
+};
+
+function extraRedirectUris() {
+  return (process.env.OAUTH_EXTRA_REDIRECT_URIS ?? "")
+    .split(",")
+    .map((u) => u.trim())
+    .filter(Boolean);
+}
+
 export function isAllowedRedirectUri(uri: string) {
+  if (uri.length > REDIRECT_URI_MAX_LENGTH) return false;
   let url: URL;
   try {
     url = new URL(uri);
   } catch {
     return false;
   }
-  if (url.hash) return false;
-  if (url.protocol === "https:") return true;
-  if (url.protocol === "http:") return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  return !BLOCKED_SCHEMES.has(url.protocol);
+  if (url.hash || url.username || url.password) return false;
+  if (KNOWN_REDIRECT_URIS.includes(uri) || extraRedirectUris().includes(uri)) return true;
+  // 自分のパソコンで動く CLI はポートが毎回変わるので、ループバックの http なら認める
+  return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+}
+
+/** 同意画面に出す「戻り先」の説明。名前は相手の自己申告なので、こちらで分かる戻り先を主に見せる */
+function describeRedirect(uri: string) {
+  const url = new URL(uri);
+  if (url.protocol === "http:") return "このパソコンのアプリ（Claude Code など）";
+  return KNOWN_REDIRECT_LABELS[url.hostname] ?? url.host;
 }
 
 export const registerClient = internalMutation({
@@ -44,8 +80,15 @@ export const clientInfo = query({
       .query("oauthClients")
       .withIndex("by_client_id", (q) => q.eq("clientId", clientId))
       .unique();
-    if (!client || !client.redirectUris.includes(redirectUri)) return null;
-    return { name: client.name, redirectHost: new URL(redirectUri).host };
+    if (!client || !client.redirectUris.includes(redirectUri) || !isAllowedRedirectUri(redirectUri)) {
+      return null;
+    }
+    return {
+      name: client.name,
+      destination: describeRedirect(redirectUri),
+      redirectUri,
+      registeredAt: client.createdAt,
+    };
   },
 });
 
@@ -77,7 +120,7 @@ export const storeCode = internalMutation({
       .query("oauthClients")
       .withIndex("by_client_id", (q) => q.eq("clientId", args.clientId))
       .unique();
-    if (!client || !client.redirectUris.includes(args.redirectUri)) {
+    if (!client || !client.redirectUris.includes(args.redirectUri) || !isAllowedRedirectUri(args.redirectUri)) {
       throw new ConvexError("連携先の情報が正しくありません");
     }
     if (!/^[A-Za-z0-9_-]{43}$/.test(args.codeChallenge)) {
@@ -104,7 +147,15 @@ export const exchangeCode = internalMutation({
       .query("oauthCodes")
       .withIndex("by_hash", (q) => q.eq("codeHash", args.codeHash))
       .unique();
-    if (!code) return { ok: false, error: "invalid_grant", description: "認可コードが無効です" };
+    if (!code) {
+      // 使用済みのコードがもう一度使われたら、盗まれた可能性があるのでその接続を消す
+      const issued = await ctx.db
+        .query("oauthGrants")
+        .withIndex("by_code", (q) => q.eq("codeHash", args.codeHash))
+        .unique();
+      if (issued) await ctx.db.delete(issued._id);
+      return { ok: false, error: "invalid_grant", description: "認可コードが無効です" };
+    }
     // 失敗しても使い回しを防ぐため、まず消す
     await ctx.db.delete(code._id);
     if (
@@ -124,12 +175,16 @@ export const exchangeCode = internalMutation({
       refreshHash: args.refreshHash,
       refreshExpiresAt: now + REFRESH_TTL_MS,
       createdAt: now,
+      codeHash: args.codeHash,
     });
     return { ok: true };
   },
 });
 
-/** リフレッシュトークンで新しい組に入れ替える（古いリフレッシュトークンは使えなくなる） */
+/**
+ * リフレッシュトークンで新しい組に入れ替える（古いリフレッシュトークンは使えなくなる）。
+ * 1つ前のリフレッシュトークンが使われたら、盗まれた可能性があるので接続ごと消す
+ */
 export const refresh = internalMutation({
   args: {
     refreshHash: v.string(),
@@ -138,26 +193,42 @@ export const refresh = internalMutation({
     newRefreshHash: v.string(),
   },
   handler: async (ctx, args): Promise<GrantResult> => {
+    const invalid = { ok: false, error: "invalid_grant", description: "リフレッシュトークンが無効です" } as const;
+    const reused = await ctx.db
+      .query("oauthGrants")
+      .withIndex("by_previous_refresh", (q) => q.eq("previousRefreshHash", args.refreshHash))
+      .unique();
+    if (reused) {
+      await ctx.db.delete(reused._id);
+      return invalid;
+    }
     const grant = await ctx.db
       .query("oauthGrants")
       .withIndex("by_refresh", (q) => q.eq("refreshHash", args.refreshHash))
       .unique();
-    if (!grant || grant.clientId !== args.clientId || grant.refreshExpiresAt < Date.now()) {
-      return { ok: false, error: "invalid_grant", description: "リフレッシュトークンが無効です" };
-    }
     const now = Date.now();
+    if (
+      !grant ||
+      grant.clientId !== args.clientId ||
+      grant.refreshExpiresAt < now ||
+      now - grant.createdAt > GRANT_MAX_AGE_MS ||
+      !(await isActiveUser(ctx, grant.userId))
+    ) {
+      return invalid;
+    }
     await ctx.db.patch(grant._id, {
       accessHash: args.accessHash,
       accessExpiresAt: now + ACCESS_TTL_MS,
+      previousRefreshHash: args.refreshHash,
       refreshHash: args.newRefreshHash,
-      refreshExpiresAt: now + REFRESH_TTL_MS,
+      refreshExpiresAt: Math.min(now + REFRESH_TTL_MS, grant.createdAt + GRANT_MAX_AGE_MS),
     });
     return { ok: true };
   },
 });
 
-/** アクセストークンからユーザーを特定する。無効・期限切れなら null */
-export const authenticate = internalMutation({
+/** アクセストークンからユーザーを特定する（読むだけ）。無効・期限切れ・許可外なら null */
+export const lookup = internalQuery({
   args: { accessHash: v.string() },
   handler: async (ctx, { accessHash }) => {
     const grant = await ctx.db
@@ -166,10 +237,19 @@ export const authenticate = internalMutation({
       .unique();
     const now = Date.now();
     if (!grant || grant.accessExpiresAt < now) return null;
-    if (!grant.lastUsedAt || now - grant.lastUsedAt > TOUCH_INTERVAL_MS) {
-      await ctx.db.patch(grant._id, { lastUsedAt: now });
-    }
-    return grant.userId;
+    if (!(await isActiveUser(ctx, grant.userId))) return null;
+    return {
+      id: grant._id,
+      userId: grant.userId,
+      needsTouch: !grant.lastUsedAt || now - grant.lastUsedAt > TOUCH_INTERVAL_MS,
+    };
+  },
+});
+
+export const touch = internalMutation({
+  args: { id: v.id("oauthGrants") },
+  handler: async (ctx, { id }) => {
+    if (await ctx.db.get(id)) await ctx.db.patch(id, { lastUsedAt: Date.now() });
   },
 });
 
@@ -217,8 +297,17 @@ export const cleanup = internalMutation({
     for (const code of await ctx.db.query("oauthCodes").collect()) {
       if (code.expiresAt < now) await ctx.db.delete(code._id);
     }
-    for (const grant of await ctx.db.query("oauthGrants").collect()) {
-      if (grant.refreshExpiresAt < now) await ctx.db.delete(grant._id);
+    const grants = await ctx.db.query("oauthGrants").collect();
+    for (const grant of grants) {
+      if (grant.refreshExpiresAt < now || now - grant.createdAt > GRANT_MAX_AGE_MS) {
+        await ctx.db.delete(grant._id);
+      }
+    }
+    const usedClients = new Set(grants.map((g) => g.clientId));
+    for (const client of await ctx.db.query("oauthClients").collect()) {
+      if (!usedClients.has(client.clientId) && now - client.createdAt > UNUSED_CLIENT_TTL_MS) {
+        await ctx.db.delete(client._id);
+      }
     }
   },
 });

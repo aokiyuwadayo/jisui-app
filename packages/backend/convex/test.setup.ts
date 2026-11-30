@@ -8,11 +8,14 @@ import schema from "./schema";
 export const modules = import.meta.glob("./**/*.*s");
 
 export const ALLOWED = "me@example.com";
+/** 他人のデータが見えないことを確かめるための2人目（こちらも許可リストに入れる） */
+export const OTHER = "other@example.com";
 
 /** テスト用の Convex。ALLOWED のユーザーでログイン済みの呼び出し口も返す */
 export async function setup() {
-  process.env.ALLOWED_EMAILS = ALLOWED;
+  process.env.ALLOWED_EMAILS = `${ALLOWED},${OTHER}`;
   process.env.CONVEX_CLOUD_URL = "https://test.convex.cloud";
+  process.env.APP_URL = "https://app.example.com";
   const t = convexTest(schema, modules);
   authTest.registerCore(t);
   googleTest.registerGoogleOauth(t);

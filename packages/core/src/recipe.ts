@@ -199,10 +199,31 @@ export function filterRecipes<R extends Filterable>(recipes: R[], f: RecipeFilte
 
 export const TITLE_MAX_LENGTH = 80;
 
+/** レシピの各項目の上限（外部連携からの大量書き込みやデータ肥大を防ぐ） */
+export const RECIPE_LIMITS = {
+  ingredients: 100,
+  ingredientName: 60,
+  amount: 30,
+  steps: 50,
+  step: 500,
+  tags: 20,
+  tag: 20,
+  equipment: 10,
+  url: 2048,
+  servings: 100,
+  cookMinutes: 24 * 60,
+} as const;
+
+const L = RECIPE_LIMITS;
+
 export function validateRecipe(input: {
   title: string;
   sourceUrl?: string;
-  ingredients: { name: string }[];
+  imageUrl?: string;
+  ingredients: { name: string; amount?: string }[];
+  steps?: string[];
+  tags?: string[];
+  equipment?: string[];
   servings?: number;
   cookMinutes?: number;
 }): string[] {
@@ -211,14 +232,28 @@ export function validateRecipe(input: {
   if (!title) errors.push("料理名を入力してください");
   if (title.length > TITLE_MAX_LENGTH) errors.push(`料理名は${TITLE_MAX_LENGTH}文字以内にしてください`);
   if (input.ingredients.some((i) => !i.name.trim())) errors.push("材料名が空の行があります");
-  if (input.sourceUrl && !/^https?:\/\//.test(input.sourceUrl))
+  if (input.ingredients.length > L.ingredients) errors.push(`材料は${L.ingredients}個までです`);
+  if (input.ingredients.some((i) => i.name.length > L.ingredientName || (i.amount?.length ?? 0) > L.amount))
+    errors.push(`材料名は${L.ingredientName}文字、分量は${L.amount}文字までです`);
+  const steps = input.steps ?? [];
+  if (steps.length > L.steps || steps.some((s) => s.length > L.step))
+    errors.push(`作り方は${L.steps}手順・1手順${L.step}文字までです`);
+  const tags = input.tags ?? [];
+  if (tags.length > L.tags || tags.some((t) => t.length > L.tag)) errors.push(`タグは${L.tags}個・${L.tag}文字までです`);
+  const equipment = input.equipment ?? [];
+  if (equipment.length > L.equipment || equipment.some((e) => e.length > L.tag))
+    errors.push(`器具は${L.equipment}個までです`);
+  if (input.sourceUrl && (!/^https?:\/\//.test(input.sourceUrl) || input.sourceUrl.length > L.url))
     errors.push("URLは http(s):// で始めてください");
-  for (const [key, label] of [
-    ["servings", "人数"],
-    ["cookMinutes", "調理時間"],
+  // 画像は外部サイトから読み込むので https のみ
+  if (input.imageUrl && (!/^https:\/\//.test(input.imageUrl) || input.imageUrl.length > L.url))
+    errors.push("画像のURLは https:// で始めてください");
+  for (const [key, label, max] of [
+    ["servings", "人数", L.servings],
+    ["cookMinutes", "調理時間", L.cookMinutes],
   ] as const) {
     const n = input[key];
-    if (n !== undefined && (!Number.isFinite(n) || n <= 0)) errors.push(`${label}は正の数にしてください`);
+    if (n !== undefined && (!Number.isFinite(n) || n <= 0 || n > max)) errors.push(`${label}は1〜${max}にしてください`);
   }
   return errors;
 }

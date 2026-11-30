@@ -1,6 +1,7 @@
 import {
   adjustQuantity,
   compareByExpiry,
+  QUANTITY_MAX,
   validateIngredient,
 } from "@jisui/core";
 import { ConvexError, v } from "convex/values";
@@ -141,6 +142,9 @@ export async function setQuantity(
   item: Doc<"ingredients">,
   quantity: number,
 ) {
+  if (!Number.isFinite(quantity) || quantity > QUANTITY_MAX) {
+    throw new ConvexError(`量は${QUANTITY_MAX}以下にしてください`);
+  }
   const next = adjustQuantity(quantity, 0);
   await ctx.db.patch(item._id, { quantity: next, updatedAt: Date.now() });
   await logEvent(ctx, userId, "ingredient_updated", item._id, {
