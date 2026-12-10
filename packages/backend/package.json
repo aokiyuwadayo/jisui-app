@@ -13,20 +13,20 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
+    "@anthropic-ai/sdk": "^1.18.0",
     "@auth/core": "^0.41.3",
     "@convex-dev/auth": "^2.1.0",
     "@jisui/core": "workspace:*",
-    "convex": "^1.51.0",
+    "convex": "^1.51.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",
     "@types/node": "^22.20.5",
-    "convex-test": "^0.0.75",
-    "jose": "^6.2.18",
+    "convex-test": "^0.0.76",
+    "jose": "^6.3.0",
     "typescript": "^5",
-    "vite": "^8.3.8",
+    "vite": "^8.4.1",
     "vitest": "^4.1.12"
   }
 }
